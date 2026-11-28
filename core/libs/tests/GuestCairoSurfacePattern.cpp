@@ -1,3 +1,4 @@
+#include "prx/libcairo/include/GradientPattern.hpp"
 #include "prx/libcairo/include/SurfacePattern.hpp"
 
 #include <CairoBackend.h>
@@ -9,6 +10,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <stdexcept>
 #include <string_view>
 #include <type_traits>
 
@@ -157,6 +159,98 @@ void Same(CairoSurface* actual, cairo_surface_t* expected) {
         static_cast<std::size_t>(cairo_image_surface_get_stride(actual)) * Size) == 0);
 }
 
+void CheckGradientRendering(CairoPattern* gradient, cairo_pattern_t* reference) {
+    cairo_pattern_add_color_stop_rgba(gradient, 0, 1, 0, 0, 1);
+    cairo_pattern_add_color_stop_rgba(gradient, 1, 0, 0, 1, 0.5);
+    aps5_cairo_pattern_add_color_stop_rgba(reference, 0, 1, 0, 0, 1);
+    aps5_cairo_pattern_add_color_stop_rgba(reference, 1, 0, 0, 1, 0.5);
+
+    CairoSurface* target = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, Size, Size);
+    CairoContext* context = cairo_create(target);
+    cairo_set_source(context, gradient);
+    cairo_paint(context);
+    assert(aps5_cairo_status(Backend(context)) == CAIRO_STATUS_SUCCESS);
+    cairo_destroy(context);
+    assert(Pixel(target, 1, 1) != Pixel(target, 3, 3));
+
+    cairo_surface_t* expected = aps5_cairo_image_surface_create(CAIRO_FORMAT_ARGB32, Size, Size);
+    cairo_t* nativeContext = aps5_cairo_create(expected);
+    aps5_cairo_set_source(nativeContext, reference);
+    aps5_cairo_paint(nativeContext);
+    assert(aps5_cairo_status(nativeContext) == CAIRO_STATUS_SUCCESS);
+    aps5_cairo_destroy(nativeContext);
+    aps5_cairo_surface_flush(expected);
+    Same(target, expected);
+
+    aps5_cairo_surface_destroy(expected);
+    cairo_surface_destroy(target);
+}
+
+void LinearGradient() {
+    CairoPattern* gradient = cairo_pattern_create_linear(0.25, 0.5, 3.75, 1.25);
+    assert(aps5_cairo_pattern_get_type(Backend(gradient)) == CAIRO_PATTERN_TYPE_LINEAR);
+    std::array<double, 4> points{};
+    assert(aps5_cairo_pattern_get_linear_points(Backend(gradient), &points[0], &points[1], &points[2], &points[3])
+        == CAIRO_STATUS_SUCCESS);
+    assert((points == std::array{0.25, 0.5, 3.75, 1.25}));
+
+    cairo_pattern_t* reference = aps5_cairo_pattern_create_linear(0.25, 0.5, 3.75, 1.25);
+    CheckGradientRendering(gradient, reference);
+    aps5_cairo_pattern_destroy(reference);
+    aps5_cairo_pattern_destroy(Backend(gradient));
+}
+
+void RadialGradient() {
+    CairoPattern* gradient = cairo_pattern_create_radial(1.5, 1.25, 0.25, 2, 2.25, 2);
+    assert(aps5_cairo_pattern_get_type(Backend(gradient)) == CAIRO_PATTERN_TYPE_RADIAL);
+    std::array<double, 6> circles{};
+    assert(aps5_cairo_pattern_get_radial_circles(Backend(gradient), &circles[0], &circles[1], &circles[2],
+        &circles[3], &circles[4], &circles[5]) == CAIRO_STATUS_SUCCESS);
+    assert((circles == std::array{1.5, 1.25, 0.25, 2.0, 2.25, 2.0}));
+
+    cairo_pattern_t* reference = aps5_cairo_pattern_create_radial(1.5, 1.25, 0.25, 2, 2.25, 2);
+    CheckGradientRendering(gradient, reference);
+    aps5_cairo_pattern_destroy(reference);
+    aps5_cairo_pattern_destroy(Backend(gradient));
+}
+
+void CheckColorStop(cairo_pattern_t* gradient, int index, const std::array<double, 5>& expected) {
+    std::array<double, 5> stop{};
+    assert(aps5_cairo_pattern_get_color_stop_rgba(gradient, index, &stop[0], &stop[1], &stop[2], &stop[3], &stop[4])
+        == CAIRO_STATUS_SUCCESS);
+    assert(stop == expected);
+}
+
+void GradientStops() {
+    CairoPattern* gradient = cairo_pattern_create_linear(0, 0, Size, Size);
+    cairo_pattern_add_color_stop_rgba(gradient, 1.5, -0.5, 0.25, 1.5, 0.5);
+    cairo_pattern_add_color_stop_rgba(gradient, -0.5, 1.5, 0.5, -0.5, 1.5);
+    int count = 0;
+    assert(aps5_cairo_pattern_get_color_stop_count(Backend(gradient), &count) == CAIRO_STATUS_SUCCESS);
+    assert(count == 2);
+    CheckColorStop(Backend(gradient), 0, {0, 1, 0.5, 0, 1});
+    CheckColorStop(Backend(gradient), 1, {1, 0, 0.25, 1, 0.5});
+    aps5_cairo_pattern_destroy(Backend(gradient));
+
+    CairoPattern* mesh = cairo_pattern_create_mesh();
+    cairo_pattern_add_color_stop_rgba(mesh, 0.5, 1, 0, 0, 1);
+    assert(aps5_cairo_pattern_status(Backend(mesh)) == CAIRO_STATUS_PATTERN_TYPE_MISMATCH);
+    aps5_cairo_pattern_destroy(Backend(mesh));
+
+    CairoPattern* failed = cairo_pattern_create_for_surface(nullptr);
+    cairo_pattern_add_color_stop_rgba(failed, 0.5, 1, 0, 0, 1);
+    assert(aps5_cairo_pattern_status(Backend(failed)) == CAIRO_STATUS_NULL_POINTER);
+    aps5_cairo_pattern_destroy(Backend(failed));
+
+    bool rejectedNull = false;
+    try {
+        cairo_pattern_add_color_stop_rgba(nullptr, 0.5, 1, 0, 0, 1);
+    } catch (const std::invalid_argument&) {
+        rejectedNull = true;
+    }
+    assert(rejectedNull);
+}
+
 void Mask() {
     Images images;
     CairoPattern* source = cairo_pattern_create_for_surface(images.color);
@@ -223,6 +317,9 @@ int main(int argc, char** argv) {
     if (mode == "patterns") Patterns();
     else if (mode == "source") Source();
     else if (mode == "mask") Mask();
+    else if (mode == "linear_gradient") LinearGradient();
+    else if (mode == "radial_gradient") RadialGradient();
+    else if (mode == "gradient_stops") GradientStops();
     else return 1;
     aps5_cairo_debug_reset_static_data();
 }

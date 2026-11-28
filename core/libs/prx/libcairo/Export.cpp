@@ -32,11 +32,6 @@ int APS5_VABI cairo_pattern_set_extend() {
 
 
 
-int APS5_VABI cairo_pattern_create_linear() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
-
 
 
 
@@ -80,14 +75,5 @@ int APS5_VABI cairo_pattern_set_filter() {
 
 
 
-
-int APS5_VABI cairo_pattern_create_radial() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
-
-int APS5_VABI cairo_pattern_add_color_stop_rgba() {
-    NotImplemented_nid_no_patch(__func__);
-}
 
 }
